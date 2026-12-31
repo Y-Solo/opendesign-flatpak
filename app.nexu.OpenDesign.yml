@@ -37,9 +37,9 @@ modules:
         filename: opendesign-rootfs.tar.zst
         only-arches:
           - x86_64
-        url: https://github.com/Y-Solo/opendesign-flatpak/releases/download/payload/opendesign-rootfs-PLACEHOLDER.tar.zst
-        sha256: 0000000000000000000000000000000000000000000000000000000000000000
-        size: 1
+        url: https://github.com/Y-Solo/opendesign-flatpak/releases/download/payload/opendesign-rootfs-796b5db7ccdd.tar.zst
+        sha256: a6affe2409d4cb9ff6ec4dfb16bbdd8d39b894f20f2e185db04cd31f3515c270
+        size: 288322071
       # END opendesign-rootfs-extra-data
       - type: file
         path: apply_extra.sh
