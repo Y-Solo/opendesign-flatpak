@@ -51,6 +51,49 @@ app.nexu.OpenDesign`). Le lanceur :
   requêtes venant de `127.0.0.1` sont considérées comme locales par OpenDesign
   (pas de mot de passe à saisir dans le navigateur).
 
+## Tray GNOME (icône de notification)
+
+Le dépôt fournit un petit indicateur GNOME (`tray/od-tray-indicator.py`,
+StatusNotifierItem/AppIndicator) qui affiche l'icône OpenDesign dans la barre
+du haut tant que le daemon tourne. Il utilise l'extension **AppIndicator**,
+déjà active sur Bluefin.
+
+- clic gauche sur l'icône : ouvrir l'interface OpenDesign dans le navigateur ;
+- clic droit : **Ouvrir OpenDesign** / **Arrêter OpenDesign** (`flatpak kill`) ;
+- l'icône disparaît quand OpenDesign est arrêté.
+
+Installation (côté hôte, sans sudo) :
+
+```bash
+bash tray/install-tray.sh
+```
+
+Le script copie l'indicateur dans `~/.local/bin/od-tray-indicator.py`, crée
+l'autostart `~/.config/autostart/od-tray-opendesign.desktop` et démarre
+l'indicateur ; il sera relancé à chaque connexion GNOME. Le même script gère
+aussi OpenCode (`od-tray-indicator.py opencode`, voir le dépôt
+`opencode-flatpak`).
+
+Désinstallation :
+
+```bash
+rm -f ~/.local/bin/od-tray-indicator.py ~/.config/autostart/od-tray-opendesign.desktop
+pkill -f 'od-tray-indicator.py opendesign' || true
+```
+
+Dépannage : vérifier l'extension AppIndicator et l'enregistrement de l'item :
+
+```bash
+gnome-extensions list --enabled | grep appindicator
+gdbus call --session --dest org.kde.StatusNotifierWatcher \
+  --object-path /StatusNotifierWatcher \
+  --method org.freedesktop.DBus.Properties.Get \
+  org.kde.StatusNotifierWatcher RegisteredStatusNotifierItems
+```
+
+Prérequis : Python 3 + PyGObject (`Gio`/`GLib`), le CLI `flatpak` et l'extension
+GNOME AppIndicator (tous présents sur Bluefin).
+
 ## Mise à jour automatique
 
 - **Workflow GitHub Actions** quotidien (`43 5 * * *` UTC) : il interroge le
