@@ -14,10 +14,11 @@ Il n'est **pas officiel** et n'est **pas publié sur Flathub**.
 - L'objectif est d'avoir une application **Flatpak** (données isolées dans
   `~/.var/app/app.nexu.OpenDesign`, pas de fichiers éparpillés dans le home)
   avec **mise à jour automatique via `uupd`**.
-- OpenDesign doit pouvoir **détecter et lancer l'OpenCode installé sur l'hôte**.
-  Le Flatpak n'a donc pas accès au home : un petit pont
-  (`flatpak-spawn --host`) lance le CLI OpenCode de l'hôte, avec sa config et
-  son authentification existantes.
+- OpenDesign doit pouvoir **détecter et lancer OpenCode**. Le Flatpak n'a pas
+  accès au home : un petit pont (`flatpak-spawn --host`) lance le CLI contenu
+  dans le **Flatpak OpenCode** (`io.github.ysolo.OpenCode`, dépôt
+  `opencode-flatpak`), qui garde sa config, son authentification et ses
+  données dans son propre `~/.var/app/io.github.ysolo.OpenCode`.
 
 ## Installation
 
@@ -100,7 +101,7 @@ Points de robustesse :
 - `apply_extra` vérifie la présence de Node, du loader musl et du daemon après
   extraction, puis supprime l'archive.
 
-## Accès à OpenCode (pont hôte)
+## Accès à OpenCode (OpenCode Flatpak)
 
 Le manifeste n'ouvre **pas** le home :
 
@@ -112,35 +113,43 @@ finish-args:
 ```
 
 `/app/bin/opencode` (installé aussi comme `opencode-cli`) est trouvé par la
-détection d'agents d'OpenDesign et exécute le CLI OpenCode **de l'hôte** via
-`flatpak-spawn --host` :
+détection d'agents d'OpenDesign et lance le CLI **dans le Flatpak OpenCode**
+via `flatpak-spawn --host` :
 
-- le processus hôte garde `HOME`, le `PATH`, la config (`~/.config/opencode`),
-  les données (`~/.local/share/opencode`) et l'authentification de
-  l'utilisateur ;
-- les variables préparées par OpenDesign pour l'agent
+```
+OpenDesign Flatpak → flatpak-spawn --host
+  → flatpak run --command=opencode-cli --cwd=<projet> --env=…
+      io.github.ysolo.OpenCode …
+```
+
+- OpenCode tourne donc dans **son propre sandbox Flatpak**, avec son
+  `XDG_DATA_HOME` (`~/.var/app/io.github.ysolo.OpenCode/data`), sa config et
+  son authentification ; rien dans le home.
+- Le Flatpak OpenCode reçoit l'accès en lecture/écriture à
+  `~/.var/app/app.nexu.OpenDesign/data` (où vivent les projets et le dossier
+  temporaire d'OpenDesign) : ses projets sont visibles directement par le CLI.
+- Les variables préparées par OpenDesign pour l'agent
   (`OPENCODE_CONFIG_CONTENT` avec la config MCP et les permissions, variables
-  personnalisées, proxy) sont transmises via `--env-fd` ;
-- les projets et le dossier temporaire d'OpenDesign vivent dans
-  `~/.var/app/app.nexu.OpenDesign/data/opendesign`, chemin identique côté
-  hôte, donc le CLI hôte voit les mêmes fichiers ;
-- recherche du CLI hôte : `opencode-cli`/`opencode` sur le `PATH`, puis
-  `~/.local/share/rune-opencode.stable/cli/*/opencode-cli` (OpenCode Desktop),
-  puis `~/.opencode/bin/opencode`.
+  personnalisées, proxy) sont transmises en `--env=` au `flatpak run`.
+- Le wrapper force `--standalone` : le CLI tourne dans sa propre instance
+  Flatpak et son service d'arrière-plan gérerait sinon un conflit de port avec
+  l'application OpenCode Desktop (même espace réseau de l'hôte).
+- Dépôt OpenCode associé : `https://github.com/Y-Solo/opencode-flatpak`
+  (`io.github.ysolo.OpenCode`).
 
 ### Shim de compatibilité OpenCode 1.x → 2.x
 
-OpenDesign 0.27.3 parle le dialecte CLI d'OpenCode 1.x ; OpenCode Desktop
-fournit un CLI 2.x (v2.7.0) dont certains drapeaux diffèrent. Le wrapper
-traduit à la volée :
+OpenDesign 0.27.3 parle le dialecte CLI d'OpenCode 1.x ; le CLI OpenCode 2.x
+(v2.7.0) dont certains drapeaux diffèrent. Le wrapper traduit à la volée :
 
 | OpenDesign (1.x) | CLI 2.x |
 |---|---|
-| `--dir <chemin>` | supprimé (le processus hôte est déjà lancé dans ce dossier) |
+| `--dir <chemin>` | supprimé (`flatpak run --cwd=<chemin>` lance déjà le CLI dans ce dossier) |
 | `--pure` | supprimé |
 | `--variant <v>` + `-m <modèle>` | `-m <modèle>#<v>` |
-| `--dangerously-skip-permissions` | `--auto` (OpenDesign ne l'ajoutait pas pour un CLI 2.x ; le wrapper ajoute `--auto` aux commandes `run`) |
+| `--dangerously-skip-permissions` | `--auto` (le wrapper ajoute `--auto` aux commandes `run`) |
 | `models --verbose` | `models` (sortie une-ligne-par-modèle, acceptée par OpenDesign) |
+| — | `--standalone` ajouté aux commandes `run` et `models` |
 
 Si une future version d'OpenCode change encore son CLI, c'est **ce fichier
 `opencode`** qu'il faut ajuster (le reste du dépôt n'a pas à changer).
@@ -151,8 +160,9 @@ Si une future version d'OpenCode change encore son CLI, c'est **ce fichier
   de modèles.
 - `--share=ipc` : nécessaire à certains outils enfants.
 - `--talk-name=org.freedesktop.Flatpak` : autorise `flatpak-spawn --host`,
-  donc **l'exécution de commandes sur l'hôte** (c'est le prix de l'accès à
-  OpenCode). Aucun accès direct au système de fichiers du home n'est accordé.
+  ce qui permet de lancer le Flatpak OpenCode (et, techniquement, d'exécuter
+  des commandes sur l'hôte). Aucun accès direct au système de fichiers du home
+  n'est accordé.
 - Vérifiable avec :
   `flatpak info --user --show-permissions app.nexu.OpenDesign`.
 
@@ -228,10 +238,9 @@ flatpak remote-delete --user opendesign
 - **Le navigateur ne s'ouvre pas** : ouvrir `http://127.0.0.1:7456`
   manuellement ; vérifier qu'aucun autre processus n'occupe le port 7456
   (`ss -ltnp | grep 7456`).
-- **OpenCode non détecté** : vérifier que le CLI existe côté hôte
-  (`opencode --version` ou
-  `~/.local/share/rune-opencode.stable/cli/*/opencode-cli --version`), puis
-  *Réanalyser*.
+- **OpenCode non détecté** : vérifier le Flatpak OpenCode
+  (`flatpak run --user --command=opencode-cli io.github.ysolo.OpenCode --version`),
+  puis *Réanalyser* dans OpenDesign (IA locale).
 - **`flatpak update` échoue sur l'extra-data** : relancer plus tard (asset en
   cours de remplacement) ou `flatpak reinstall` ; vérifier les logs du
   workflow et que l'asset correspondant existe dans la release `payload`.
@@ -242,5 +251,5 @@ flatpak remote-delete --user opendesign
 
 - Dernière image testée : OpenDesign **0.27.3**
   (`sha256:796b5db7ccddddb3021498e9f2ae4f0532f3890f16e8ca3e0bcc1873b76cc959`),
-  OpenCode Desktop CLI **v2.7.0**, runtime
-  `org.freedesktop.Platform//26.08`.
+  OpenCode Flatpak `io.github.ysolo.OpenCode` **2.7.0** (CLI `opencode v2.7.0`),
+  runtime `org.freedesktop.Platform//26.08`.
