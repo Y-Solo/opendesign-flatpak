@@ -23,6 +23,7 @@ modules:
       # OpenDesign rootfs payload into /app/extra/rootfs.
       - install -Dm755 apply_extra.sh /app/bin/apply_extra
       - install -Dm755 opendesign /app/bin/opendesign
+      - install -Dm755 od /app/bin/od
       - install -Dm755 opencode /app/bin/opencode
       - install -Dm755 opencode /app/bin/opencode-cli
       - install -Dm644 app.nexu.OpenDesign.desktop /app/share/applications/app.nexu.OpenDesign.desktop
@@ -45,6 +46,8 @@ modules:
         path: apply_extra.sh
       - type: file
         path: opendesign
+      - type: file
+        path: od
       - type: file
         path: opencode
       - type: file

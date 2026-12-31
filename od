@@ -1,0 +1,55 @@
+#!/bin/sh
+# OpenDesign CLI (`od`) inside the Flatpak, e.g. `flatpak run --command=od
+# app.nexu.OpenDesign mcp` (official stdio MCP server) or `od --help`.
+# It talks to the OpenDesign daemon already running on 127.0.0.1:7456
+# (launch the OpenDesign app/tray indicator first).
+set -eu
+
+APP_ID="app.nexu.OpenDesign"
+ROOTFS="${OD_ROOTFS:-/app/extra/rootfs}"
+PORT="${OD_PORT:-7456}"
+MUSL="$ROOTFS/lib/ld-musl-x86_64.so.1"
+NODE_BIN="$ROOTFS/usr/local/bin/node"
+
+if [ ! -x "$MUSL" ] || [ ! -x "$NODE_BIN" ]; then
+  echo "OpenDesign rootfs is missing or incomplete: $ROOTFS" >&2
+  exit 1
+fi
+
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+DATA_DIR="$DATA_HOME/opendesign"
+CONF_DIR="$CONFIG_HOME/opendesign"
+STATE_DIR="$STATE_HOME/opendesign"
+TMP_ROOT="$DATA_DIR/tmp"
+mkdir -p "$DATA_DIR" "$TMP_ROOT" "$CONF_DIR" "$STATE_DIR"
+
+TOKEN_FILE="$CONF_DIR/od.env"
+if [ ! -s "$TOKEN_FILE" ]; then
+  TOKEN="$(head -c 32 /dev/urandom | base64 | tr -d '=+/\n' | cut -c1-32)"
+  ( umask 077; printf 'OD_API_TOKEN=%s\n' "$TOKEN" > "$TOKEN_FILE" )
+fi
+. "$TOKEN_FILE"
+
+cd "$ROOTFS/app"
+exec env -i \
+  HOME="$HOME" \
+  PATH="/app/bin:$ROOTFS/usr/local/bin:/usr/bin:/bin" \
+  LANG="${LANG:-C.UTF-8}" \
+  XDG_DATA_HOME="$DATA_HOME" \
+  XDG_CONFIG_HOME="$CONFIG_HOME" \
+  XDG_STATE_HOME="$STATE_HOME" \
+  XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}" \
+  XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" \
+  DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/flatpak/bus}" \
+  TMPDIR="$TMP_ROOT" \
+  TMP="$TMP_ROOT" \
+  TEMP="$TMP_ROOT" \
+  NODE_ENV=production \
+  NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=512}" \
+  OD_DATA_DIR="$DATA_DIR" \
+  OD_API_TOKEN="${OD_API_TOKEN:-}" \
+  OD_DAEMON_URL="http://127.0.0.1:${PORT}" \
+  "$MUSL" --library-path "$ROOTFS/lib:$ROOTFS/usr/lib:$ROOTFS/usr/local/lib" \
+  "$NODE_BIN" apps/daemon/dist/cli.js "$@"

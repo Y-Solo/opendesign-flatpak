@@ -197,6 +197,47 @@ OpenDesign 0.27.3 parle le dialecte CLI d'OpenCode 1.x ; le CLI OpenCode 2.x
 Si une future version d'OpenCode change encore son CLI, c'est **ce fichier
 `opencode`** qu'il faut ajuster (le reste du dépôt n'a pas à changer).
 
+## MCP OpenDesign (`od mcp`)
+
+OpenDesign embarque un **serveur MCP stdio officiel** (`od mcp`), qui expose
+les projets, fichiers et artefacts OpenDesign à un agent (Claude Code, Codex,
+OpenCode…). Le Flatpak expose le CLI officiel `od` dans `/app/bin/od` ; il
+parle au daemon OpenDesign qui écoute sur `127.0.0.1:7456` (lancer
+l'application OpenDesign ou son icône de tray avant, le daemon doit tourner).
+
+- Depuis l'hôte :
+  ```bash
+  flatpak run --user --command=od app.nexu.OpenDesign mcp
+  ```
+- Depuis **OpenCode Flatpak** (V2 : `mcp.servers`) :
+  ```json
+  {
+    "$schema": "https://opencode.ai/config.json",
+    "mcp": {
+      "servers": {
+        "opendesign": {
+          "type": "local",
+          "command": [
+            "/usr/bin/flatpak-spawn",
+            "--host",
+            "/usr/bin/flatpak",
+            "run",
+            "--user",
+            "--command=od",
+            "app.nexu.OpenDesign",
+            "mcp"
+          ]
+        }
+      }
+    }
+  }
+  ```
+- Outils exposés : `list_projects`, `get_active_context`, `get_artifact`,
+  `get_project`, etc. (le détail : `flatpak run --user --command=od app.nexu.OpenDesign mcp --help`).
+- `od mcp` est le serveur officiel d'OpenDesign ; `od mcp install <agent>`
+  installe la config côté hôte pour les autres agents (non nécessaire ici si
+  on passe par la config MCP ci-dessus).
+
 ## Permissions du Flatpak
 
 - `--share=network` : interface sur `127.0.0.1:7456` + appels aux fournisseurs
