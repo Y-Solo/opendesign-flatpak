@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>app.nexu.OpenDesign</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <name>OpenDesign</name>
+  <summary>Local-first AI design workspace</summary>
+  <description>
+    <p>OpenDesign is a local-first workspace that turns a brief into prototypes, dashboards, decks and websites using your installed coding agents (Claude Code, Codex, OpenCode and more).</p>
+  </description>
+  <launchable type="desktop-id">app.nexu.OpenDesign.desktop</launchable>
+  <url type="homepage">https://github.com/nexu-io/open-design</url>
+  <developer id="app.nexu">
+    <name>OpenDesign contributors</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+</component>

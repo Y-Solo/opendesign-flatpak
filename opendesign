@@ -1,0 +1,121 @@
+#!/bin/sh
+# OpenDesign launcher for the Flatpak package.
+#
+# The official OpenDesign container image is unpacked by apply_extra into
+# /app/extra/rootfs (Alpine Linux + Node.js + the OpenDesign daemon/web app).
+# This wrapper prepares the sandboxed data directories, starts the daemon on
+# 127.0.0.1 only, and opens the web UI in the user's default browser.
+set -eu
+
+APP_ID="app.nexu.OpenDesign"
+ROOTFS="${OD_ROOTFS:-/app/extra/rootfs}"
+PORT="${OD_PORT:-7456}"
+URL="http://127.0.0.1:${PORT}"
+MUSL="$ROOTFS/lib/ld-musl-x86_64.so.1"
+NODE_BIN="$ROOTFS/usr/local/bin/node"
+
+if [ ! -x "$MUSL" ] || [ ! -x "$NODE_BIN" ]; then
+  echo "OpenDesign rootfs is missing or incomplete: $ROOTFS" >&2
+  echo "Try reinstalling the app: flatpak reinstall --user $APP_ID" >&2
+  exit 1
+fi
+
+# Inside a Flatpak, XDG_* already point at ~/.var/app/$APP_ID/... so every
+# byte OpenDesign writes stays in its own sandbox directory.
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+DATA_DIR="$DATA_HOME/opendesign"
+CONF_DIR="$CONFIG_HOME/opendesign"
+STATE_DIR="$STATE_HOME/opendesign"
+# Keep temporary files inside the app's own sandbox directory. The host
+# OpenCode CLI launched through flatpak-spawn must be able to reach the same
+# absolute paths (/tmp inside the sandbox is a private tmpfs the host cannot
+# see), so os.tmpdir() is pointed at $DATA_DIR/tmp.
+TMP_ROOT="$DATA_DIR/tmp"
+mkdir -p "$DATA_DIR" "$TMP_ROOT" "$CONF_DIR" "$STATE_DIR"
+
+# A stable API token is kept for non-browser clients. Requests coming from
+# 127.0.0.1 are trusted by the daemon (loopback bypass), so the browser UI
+# opens without a login prompt.
+TOKEN_FILE="$CONF_DIR/od.env"
+if [ ! -s "$TOKEN_FILE" ]; then
+  TOKEN="$(head -c 32 /dev/urandom | base64 | tr -d '=+/\n' | cut -c1-32)"
+  ( umask 077; printf 'OD_API_TOKEN=%s\n' "$TOKEN" > "$TOKEN_FILE" )
+fi
+. "$TOKEN_FILE"
+
+export PATH="/app/bin:$ROOTFS/usr/local/bin:$PATH"
+export NODE_ENV=production
+export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=512}"
+export OD_BIND_HOST=127.0.0.1
+export OD_PORT="$PORT"
+export OD_WEB_PORT="$PORT"
+export OD_DATA_DIR="$DATA_DIR"
+export OD_API_TOKEN="${OD_API_TOKEN:-}"
+export TMPDIR="$TMP_ROOT"
+export TMP="$TMP_ROOT"
+export TEMP="$TMP_ROOT"
+
+node_cmd() {
+  "$MUSL" --library-path "$ROOTFS/lib:$ROOTFS/usr/lib:$ROOTFS/usr/local/lib" "$NODE_BIN" "$@"
+}
+
+health_ok() {
+  node_cmd -e "fetch('http://127.0.0.1:${PORT}/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" >/dev/null 2>&1
+}
+
+open_browser() {
+  if command -v xdg-open >/dev/null 2>&1; then
+    ( xdg-open "$URL" >/dev/null 2>&1 & ) || true
+  fi
+}
+
+# Second launch (or after a desktop login): the daemon is already listening,
+# just bring the web UI back up.
+if health_ok; then
+  open_browser
+  exit 0
+fi
+
+cd "$ROOTFS/app"
+
+# Open the browser as soon as the daemon answers its health endpoint. The
+# daemon itself stays in the foreground so the Flatpak sandbox stays alive.
+(
+  i=0
+  while [ "$i" -lt 240 ]; do
+    if health_ok; then
+      open_browser
+      exit 0
+    fi
+    i=$((i + 1))
+    sleep 0.25
+  done
+) >/dev/null 2>&1 &
+
+# Start the daemon with a clean environment: anything inherited from the
+# terminal that launched `flatpak run` (for example OpenCode session
+# variables) must not leak into the daemon or the agent children it spawns.
+exec env -i \
+  HOME="$HOME" \
+  PATH="$PATH" \
+  LANG="${LANG:-C.UTF-8}" \
+  XDG_DATA_HOME="$DATA_HOME" \
+  XDG_CONFIG_HOME="$CONFIG_HOME" \
+  XDG_STATE_HOME="$STATE_HOME" \
+  XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}" \
+  XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" \
+  DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/flatpak/bus}" \
+  TMPDIR="$TMP_ROOT" \
+  TMP="$TMP_ROOT" \
+  TEMP="$TMP_ROOT" \
+  NODE_ENV="$NODE_ENV" \
+  NODE_OPTIONS="$NODE_OPTIONS" \
+  OD_BIND_HOST="$OD_BIND_HOST" \
+  OD_PORT="$OD_PORT" \
+  OD_WEB_PORT="$OD_WEB_PORT" \
+  OD_DATA_DIR="$OD_DATA_DIR" \
+  OD_API_TOKEN="$OD_API_TOKEN" \
+  "$MUSL" --library-path "$ROOTFS/lib:$ROOTFS/usr/lib:$ROOTFS/usr/local/lib" \
+  "$NODE_BIN" apps/daemon/dist/cli.js --no-open

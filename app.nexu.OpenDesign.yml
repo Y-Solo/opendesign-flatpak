@@ -1,0 +1,57 @@
+id: app.nexu.OpenDesign
+runtime: org.freedesktop.Platform
+runtime-version: "26.08"
+sdk: org.freedesktop.Sdk
+command: opendesign
+separate-locales: false
+build-options:
+  no-debuginfo: true
+finish-args:
+  # The daemon listens on 127.0.0.1:7456 (shared loopback) for the local web UI
+  # and needs outbound network for model providers and updates.
+  - --share=network
+  - --share=ipc
+  # Lets the /app/bin/opencode wrapper launch the host OpenCode CLI through
+  # flatpak-spawn --host. This is deliberately the only route out of the
+  # sandbox: no --filesystem=home, no broad host filesystem access.
+  - --talk-name=org.freedesktop.Flatpak
+modules:
+  - name: opendesign
+    buildsystem: simple
+    build-commands:
+      # Extra-data hook: runs offline at install/update time to unpack the
+      # OpenDesign rootfs payload into /app/extra/rootfs.
+      - install -Dm755 apply_extra.sh /app/bin/apply_extra
+      - install -Dm755 opendesign /app/bin/opendesign
+      - install -Dm755 opencode /app/bin/opencode
+      - install -Dm755 opencode /app/bin/opencode-cli
+      - install -Dm644 app.nexu.OpenDesign.desktop /app/share/applications/app.nexu.OpenDesign.desktop
+      - install -Dm644 app.nexu.OpenDesign.metainfo.xml /app/share/metainfo/app.nexu.OpenDesign.metainfo.xml
+      - install -Dm644 app.nexu.OpenDesign.svg /app/share/icons/hicolor/scalable/apps/app.nexu.OpenDesign.svg
+      - install -Dm644 app.nexu.OpenDesign.png /app/share/icons/hicolor/512x512/apps/app.nexu.OpenDesign.png
+    sources:
+      # BEGIN opendesign-rootfs-extra-data
+      # Managed by scripts/update-manifest.py from the publish workflow: one
+      # payload asset per official image digest, SHA-256 and size pinned here.
+      - type: extra-data
+        filename: opendesign-rootfs.tar.zst
+        only-arches:
+          - x86_64
+        url: https://github.com/Y-Solo/opendesign-flatpak/releases/download/payload/opendesign-rootfs-PLACEHOLDER.tar.zst
+        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+        size: 1
+      # END opendesign-rootfs-extra-data
+      - type: file
+        path: apply_extra.sh
+      - type: file
+        path: opendesign
+      - type: file
+        path: opencode
+      - type: file
+        path: app.nexu.OpenDesign.desktop
+      - type: file
+        path: app.nexu.OpenDesign.metainfo.xml
+      - type: file
+        path: app.nexu.OpenDesign.svg
+      - type: file
+        path: app.nexu.OpenDesign.png

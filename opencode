@@ -1,0 +1,152 @@
+#!/bin/bash
+# Host OpenCode bridge for the sandboxed OpenDesign daemon.
+#
+# Installed as both /app/bin/opencode-cli and /app/bin/opencode (the two names
+# OpenDesign looks for on PATH). OpenDesign runs this wrapper inside the
+# Flatpak sandbox; the wrapper forwards the command to the OpenCode CLI that
+# is already installed on the host, using flatpak-spawn --host. The host CLI
+# therefore keeps its own host home, configuration, login and data.
+set -u
+
+APP_ID="${FLATPAK_ID:-app.nexu.OpenDesign}"
+
+# flatpak-spawn forwards the working directory to the host, which only works
+# when that directory exists on both sides. OpenDesign projects and its temp
+# dir live under ~/.var/app/$APP_ID/data (same absolute path on the host);
+# anything else (e.g. /app, or a sandbox-only temp dir) falls back to a
+# dedicated host-visible scratch directory.
+HOST_CWD="$PWD"
+case "$HOST_CWD" in
+  "$HOME/.var/app/$APP_ID"|"$HOME/.var/app/$APP_ID"/*) ;;
+  *)
+    HOST_CWD="${XDG_DATA_HOME:-$HOME/.var/app/$APP_ID/data}/opendesign/agent-cwd"
+    mkdir -p "$HOST_CWD" 2>/dev/null || true
+    ;;
+esac
+
+# flatpak-spawn starts the host command with the host session environment
+# (correct HOME, PATH, XDG defaults, locale) and does NOT forward ours. Pass
+# the variables OpenDesign prepared for the agent child (OPENCODE_CONFIG_CONTENT
+# with MCP config, custom env from Settings, proxy variables), minus the
+# sandbox/launcher variables that would send the host CLI to wrong paths.
+env_file="$(mktemp "${TMPDIR:-/tmp}/opencode-host-env.XXXXXX")" || exit 1
+while IFS= read -r -d '' entry; do
+  name="${entry%%=*}"
+  case "$name" in
+    HOME|PATH|PWD|OLDPWD|SHLVL|_|SHELL|LOGNAME|USER|HOSTNAME|\
+    LANG|LANGUAGE|LC_*|TZ|TERM|COLORTERM|\
+    XDG_*|TMPDIR|TMP|TEMP|TMP_ROOT|\
+    FLATPAK_*|NODE_ENV|NODE_OPTIONS|OD_*|LD_LIBRARY_PATH|LD_PRELOAD|\
+    DBUS_*|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DESKTOP_SESSION|\
+    GTK_*|QT_*|ADW_*|ALSA_*|PIP_*|MEMORY_PRESSURE_*|SYSTEMD_EXEC_PID|\
+    GH_PAGER|GIT_*|EDITOR|PAGER|AI_AGENT|AGENT)
+      continue
+      ;;
+  esac
+  printf '%s\0' "$entry" >> "$env_file"
+done < <(env -0)
+
+exec 3<"$env_file"
+rm -f "$env_file"
+
+exec /usr/bin/flatpak-spawn --host \
+  --directory="$HOST_CWD" \
+  --env-fd=3 \
+  /bin/bash -c '
+    PATH="$HOME/.local/bin:$HOME/.opencode/bin:$HOME/.bun/bin:$PATH"
+    export PATH
+
+    # OpenDesign 0.27 speaks the OpenCode 1.x CLI dialect (--dir, --pure,
+    # --variant, --dangerously-skip-permissions). OpenCode 2.x (the CLI bundled
+    # with OpenCode Desktop) renamed or dropped some of those flags. Translate
+    # them on the fly so either CLI generation works through this bridge.
+    args=("$@")
+    sub="${args[0]:-}"
+    if [[ "$sub" == "models" ]]; then
+      out=()
+      for a in "${args[@]}"; do
+        [[ "$a" == "--verbose" ]] && continue
+        out+=("$a")
+      done
+      args=("${out[@]}")
+    elif [[ "$sub" == "run" ]]; then
+      is_help=0
+      for a in "${args[@]}"; do
+        if [[ "$a" == "--help" || "$a" == "-h" ]]; then is_help=1; fi
+      done
+      if [[ "$is_help" -eq 0 ]]; then
+        out=("run")
+        model=""
+        variant=""
+        i=1
+        while [[ "$i" -lt "${#args[@]}" ]]; do
+          a="${args[$i]}"
+          case "$a" in
+            --dir)
+              # The host process already runs in the requested workspace dir.
+              i=$((i + 2)) ;;
+            --dir=*|--dangerously-skip-permissions|--pure)
+              i=$((i + 1)) ;;
+            --variant)
+              variant="${args[$((i + 1))]:-}"
+              i=$((i + 2)) ;;
+            --variant=*)
+              variant="${a#--variant=}"
+              i=$((i + 1)) ;;
+            -m|--model)
+              model="${args[$((i + 1))]:-}"
+              out+=("$a" "${args[$((i + 1))]:-}")
+              i=$((i + 2)) ;;
+            --model=*)
+              model="${a#--model=}"
+              out+=("$a")
+              i=$((i + 1)) ;;
+            *)
+              out+=("$a")
+              i=$((i + 1)) ;;
+          esac
+        done
+        # OpenCode 2.x selects a variant with provider/model#variant.
+        if [[ -n "$variant" && -n "$model" && "$model" != *"#"* ]]; then
+          for j in "${!out[@]}"; do
+            if [[ "${out[$j]}" == "-m" || "${out[$j]}" == "--model" ]]; then
+              out[$((j + 1))]="${out[$((j + 1))]}#${variant}"
+            elif [[ "${out[$j]}" == --model=* ]]; then
+              out[$j]="${out[$j]}#${variant}"
+            fi
+          done
+        fi
+        # 1.x --dangerously-skip-permissions is 2.x --auto. OpenDesign denies
+        # sensitive paths through OPENCODE_CONFIG_CONTENT permission rules,
+        # which --auto still honours.
+        out+=("--auto")
+        args=("${out[@]}")
+      fi
+    fi
+
+    # Prefer the OpenCode CLI already available on the host PATH.
+    bin=""
+    for name in opencode-cli opencode; do
+      c="$(command -v "$name" 2>/dev/null || true)"
+      if [ -n "$c" ] && [ -x "$c" ]; then bin="$c"; break; fi
+    done
+    # OpenCode Desktop (Rune) ships its CLI in a versioned directory; use the
+    # most recently installed one (ls -t).
+    if [ -z "$bin" ]; then
+      for c in $(ls -t "$HOME"/.local/share/rune-opencode.stable/cli/*/opencode-cli 2>/dev/null); do
+        if [ -x "$c" ]; then bin="$c"; break; fi
+      done
+    fi
+    # OpenCode standalone installer locations.
+    if [ -z "$bin" ]; then
+      for c in "$HOME/.opencode/bin/opencode" "$HOME/.opencode/bin/opencode-cli" "$HOME/.local/bin/opencode-cli"; do
+        if [ -x "$c" ]; then bin="$c"; break; fi
+      done
+    fi
+    if [ -z "$bin" ]; then
+      echo "OpenCode CLI not found on the host (looked on PATH, in ~/.local/share/rune-opencode.stable/cli/*/opencode-cli and ~/.opencode/bin)." >&2
+      echo "Install OpenCode on the host, then click Réanalyser in OpenDesign." >&2
+      exit 127
+    fi
+    exec "$bin" "${args[@]}"
+  ' bash "$@" 3<&3

@@ -1,0 +1,9 @@
+rootfs/
+build-dir/
+build-dir-final/
+repo/
+payload/
+.flatpak-builder/
+*.tar.zst
+local.embed.yml
+__pycache__/

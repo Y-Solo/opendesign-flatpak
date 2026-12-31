@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OpenDesign
+Comment=Local-first AI design workspace
+Exec=opendesign
+Icon=app.nexu.OpenDesign
+Terminal=false
+Categories=Graphics;Development;
+Keywords=design;ai;agent;opencode;prototype;website;
