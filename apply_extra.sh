@@ -11,7 +11,8 @@ cd "$extra_root"
 [ -f "$archive" ] || { echo "missing extra-data: $archive" >&2; exit 1; }
 
 rm -rf rootfs
-bsdtar --no-same-owner -xf "$archive"
+mkdir -p rootfs
+bsdtar --no-same-owner -xf "$archive" -C rootfs
 
 [ -x rootfs/usr/local/bin/node ] || { echo "node missing after unpack" >&2; exit 1; }
 [ -x rootfs/lib/ld-musl-x86_64.so.1 ] || { echo "musl loader missing after unpack" >&2; exit 1; }
